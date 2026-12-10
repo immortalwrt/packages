@@ -622,8 +622,14 @@ do_transfer() {
 	local __CNT=0	# error counter
 	local __PROG  __RUNPROG
 	local __FALLBACK_RUNPROG __FALLBACK_DESC
+	local __HTTPS=$use_https
 
 	[ $# -ne 1 ] && write_log 12 "Error in 'do_transfer()' - wrong number of parameters"
+
+	# an https:// URL needs HTTPS support and the cacert settings even without use_https
+	case "$__URL" in
+		https://*) __HTTPS=1 ;;
+	esac
 
 	# Use ip_network as default for bind_network if not separately specified
 	[ -z "$bind_network" ] && [ "$ip_source" = "network" ] && [ "$ip_network" ] && bind_network="$ip_network"
@@ -646,7 +652,7 @@ do_transfer() {
 			[ $use_ipv6 -eq 0 ] && __PROG="$__PROG -4" || __PROG="$__PROG -6"	# force IPv4/IPv6
 		fi
 		# set certificate parameters
-		if [ $use_https -eq 1 ]; then
+		if [ $__HTTPS -eq 1 ]; then
 			if [ "$cacert" = "IGNORE" ]; then	# idea from Ticket #15327 to ignore server cert
 				__PROG="$__PROG --no-check-certificate"
 			elif [ -f "$cacert" ]; then
@@ -675,7 +681,7 @@ do_transfer() {
 	elif [ -n "$CURL" ]; then
 		__PROG="$CURL -RsS -o $DATFILE --stderr $ERRFILE"
 		# check HTTPS support
-		[ -z "$CURL_SSL" -a $use_https -eq 1 ] && \
+		[ -z "$CURL_SSL" -a $__HTTPS -eq 1 ] && \
 			write_log 13 "cURL: libcurl compiled without https support"
 		# force network/interface-device to use for communication
 		if [ -n "$bind_network" ]; then
@@ -696,7 +702,7 @@ do_transfer() {
 			[ $use_ipv6 -eq 0 ] && __PROG="$__PROG -4" || __PROG="$__PROG -6"	# force IPv4/IPv6
 		fi
 		# set certificate parameters
-		if [ $use_https -eq 1 ]; then
+		if [ $__HTTPS -eq 1 ]; then
 			if [ "$cacert" = "IGNORE" ]; then	# idea from Ticket #15327 to ignore server cert
 				__PROG="$__PROG --insecure"	# but not empty better to use "IGNORE"
 			elif [ -f "$cacert" ]; then
@@ -734,12 +740,12 @@ do_transfer() {
 			[ $use_ipv6 -eq 0 ] && __PROG="$__PROG -4" || __PROG="$__PROG -6"       # force IPv4/IPv6
 		fi
 		# https possibly not supported
-		[ $use_https -eq 1 -a -z "$UCLIENT_FETCH_SSL" ] && \
+		[ $__HTTPS -eq 1 -a -z "$UCLIENT_FETCH_SSL" ] && \
 			write_log 14 "uclient-fetch: no HTTPS support! Additional install one of ustream-ssl packages"
 		# proxy support
 		[ -z "$proxy" ] && __PROG="$__PROG -Y off" || __PROG="$__PROG -Y on"
 		# https & certificates
-		if [ $use_https -eq 1 ]; then
+		if [ $__HTTPS -eq 1 ]; then
 			if [ "$cacert" = "IGNORE" ]; then
 				__PROG="$__PROG --no-check-certificate"
 			elif [ -f "$cacert" ]; then
@@ -761,7 +767,7 @@ do_transfer() {
 		[ $force_ipversion -eq 1 ] && \
 			write_log 14 "BusyBox Wget: Force connecting to IPv4 or IPv6 addresses not supported"
 		# https not supported
-		[ $use_https -eq 1 ] && \
+		[ $__HTTPS -eq 1 ] && \
 			write_log 14 "BusyBox Wget: no HTTPS support"
 		# disable proxy if no set (there might be .wgetrc or .curlrc or wrong environment set)
 		[ -z "$proxy" ] && __PROG="$__PROG -Y off"
@@ -856,10 +862,15 @@ send_update() {
 
 get_current_ip () {
 	# $1	Name of Variable to store current IP
-	local ip_var data retries
+	local ip_var data retries flags skip_re
 	ip_var="$1"
 	data=""
 	retries=0
+	# Skip f000::/4 (consistent with the later IP validation) to avoid selecting ULA addresses,
+	# unless non-public IPs are allowed, in which case use "^$" to filter out nothing
+	skip_re="^f"
+	[ "$upd_privateip" = 1 ] && skip_re="^$"
+	[ "$use_ipv6" = 1 ] && flags="-deprecated"
 
 	# Validate input
 	if [ -z "$ip_var" ]; then
@@ -882,9 +893,8 @@ get_current_ip () {
 			[ -z "$ip_interface" ] && { write_log 12 "get_current_ip: 'ip_interface' not set for source 'interface'"; return 2; }
 			# Test for alias interfaces e.g. "@wan6"; get the effective layer 3 interface
 			[ "${ip_interface#*'@'}" != "$ip_interface" ] && network_get_device ip_interface "$ip_interface"
-			write_log 7 "#> ip -o -br -js addr show dev '$ip_interface' scope global | $jsonfilter -e '@[0].addr_info[0].local'"
-			[ "$use_ipv6" -eq 0 ] && data=$(ip -o -4 -br -js addr show dev "$ip_interface" scope global | "$jsonfilter" -e '@[0].addr_info[0].local')
-			[ "$use_ipv6" -eq 1 ] && data=$(ip -o -6 -br -js addr show dev "$ip_interface" scope global | "$jsonfilter" -e '@[0].addr_info[0].local')
+			write_log 7 "#> ip -o -$((use_ipv6 ? 6 : 4)) -br -js addr show dev '$ip_interface' scope global $flags | $jsonfilter -e '@[0].addr_info[*].local' | grep -vi '$skip_re' | head -n 1"
+			data=$(ip -o -$((use_ipv6 ? 6 : 4)) -br -js addr show dev "$ip_interface" scope global $flags | "$jsonfilter" -e '@[0].addr_info[*].local' | grep -vi "$skip_re" | head -n 1)
 			[ -n "$data" ] && write_log 7 "Current IP '$data' detected on interface '$ip_interface'"
 			;;
 		"script")
@@ -1038,13 +1048,14 @@ get_registered_ip() {
 		__RUNPROG="$__PROG $lookup_host >$DATFILE 2>$ERRFILE"
 		__PROG="hostip"
 	elif [ -n "$NSLOOKUP" ]; then	# last use BusyBox nslookup
+		[ $use_ipv6 -eq 1 ] && lookup_type="-type=aaaa" || lookup_type="-type=a"
 		NSLOOKUP_MUSL=$($(command -v nslookup) localhost 2>&1 | grep -F "(null)")	# not empty busybox compiled with musl
 		[ $force_dnstcp -ne 0 ] && \
 			write_log 14 "Busybox nslookup - no support for 'DNS over TCP'"
 		[ -n "$NSLOOKUP_MUSL" -a -n "$dns_server" ] && \
 			write_log 14 "Busybox compiled with musl - nslookup don't support the use of DNS Server"
 
-		__RUNPROG="$NSLOOKUP $lookup_host $dns_server >$DATFILE 2>$ERRFILE"
+		__RUNPROG="$NSLOOKUP $lookup_type $lookup_host $dns_server >$DATFILE 2>$ERRFILE"
 		__PROG="BusyBox nslookup"
 	else	# there must be an error
 		write_log 12 "Error in 'get_registered_ip()' - no supported Name Server lookup software accessible"
