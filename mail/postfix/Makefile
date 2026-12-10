@@ -118,7 +118,7 @@ define Package/postfix/config
 			addresses and UTF-8 message header values.
 endef
 
-CCARGS=-DNO_NIS -fcommon
+CCARGS=-DNO_NIS -fcommon -std=gnu17
 AUXLIBS=-L$(STAGING_DIR)/usr/lib
 
 ifdef CONFIG_POSTFIX_TLS
