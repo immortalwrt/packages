@@ -1,44 +1,53 @@
-Subject: [PATCH] metrics: reuse DomTree annotations for Python 3.9
+Subject: [PATCH] metrics: use Python 3.9-compatible union annotations
 
 Python 3.9 cannot evaluate PEP 604 union annotations at import time.
-Reuse the existing xml_utils.DomTree alias, which expresses the same
-types using typing.Union, in all four histogram extraction functions.
+Use typing.Union for all four minidom/ElementTree annotations without
+changing the accepted types or histogram generation logic.
 
 --- a/src/tools/metrics/histograms/extract_histograms.py
 +++ b/src/tools/metrics/histograms/extract_histograms.py
-@@ -167,7 +167,7 @@ def ExpandHistogramNameWithSuffixes(
+@@ -13,7 +13,7 @@ import datetime
+ import itertools
+ import logging
+ import re
+-from typing import Optional, TypedDict
++from typing import Optional, TypedDict, Union
+ import xml.dom.minidom
+ import xml.etree.ElementTree as ET
+ 
+@@ -106,7 +106,7 @@ class HistogramDict(TypedDict, total=Fal
+   enum_attr: str
  
  
- def ExtractEnumsFromXmlTree(
--    tree: xml.dom.minidom.Element | xml.dom.minidom.Document,
-+    tree: xml_utils.DomTree,
- ) -> tuple[dict[str, EnumDict], ExtractionErrors]:
-   """Extracts all <enum> nodes in the tree into a dictionary.
+-def _XmlToET(tree: xml.dom.minidom.Node | ET.Element) -> ET.Element:
++def _XmlToET(tree: Union[xml.dom.minidom.Node, ET.Element]) -> ET.Element:
+   """Converts a minidom Node to an ElementTree Element if needed."""
+   if isinstance(tree, ET.Element):
+     return tree
+@@ -407,7 +407,7 @@ def _ValidateMilestoneString(milestone_s
  
-@@ -497,7 +497,7 @@ def _ExtractVariantNodes(node: xml.dom.m
  
- 
- def ExtractHistogramsFromXmlTree(
--    tree: xml.dom.minidom.Element | xml.dom.minidom.Document,
-+    tree: xml_utils.DomTree,
-     enums: dict[str, EnumDict]
- ) -> tuple[dict[str, HistogramDict], dict[str, list[TokenDict]],
-            ExtractionErrors]:
-@@ -620,7 +620,7 @@ def ExtractHistogramsFromXmlTree(
+ def ExtractTokens(
+-  histogram: xml.dom.minidom.Element | ET.Element,
++  histogram: Union[xml.dom.minidom.Element, ET.Element],
+   variants_dict: dict[str, list[VariantDict]],
+ ) -> tuple[list[TokenDict], ExtractionErrors]:
+   """Extracts tokens and variants from the given histogram element.
+@@ -685,7 +685,7 @@ def ExtractHistogramsFromXmlTree(
  
  
  def ExtractVariantsFromXmlTree(
--    tree: xml.dom.minidom.Element | xml.dom.minidom.Document,
-+    tree: xml_utils.DomTree,
+-  tree: xml.dom.minidom.Node | ET.Element,
++  tree: Union[xml.dom.minidom.Node, ET.Element],
  ) -> tuple[dict[str, list[VariantDict]], ExtractionErrors]:
    """Extracts all <variants> nodes in the tree into a dictionary.
  
-@@ -664,7 +664,7 @@ def _GetObsoleteReason(node: xml.dom.min
+@@ -1055,7 +1055,7 @@ def ExtractHistogramsFromDom(
  
  
- def UpdateHistogramsWithSuffixes(
--    tree: xml.dom.minidom.Element | xml.dom.minidom.Document,
-+    tree: xml_utils.DomTree,
-     histograms: dict[str, HistogramDict]) -> ExtractionErrors:
-   """Processes <histogram_suffixes> tags and combines with affected histograms.
+ def ExtractHistogramsFromXmlET(
+-  tree: xml.dom.minidom.Node | ET.Element,
++  tree: Union[xml.dom.minidom.Node, ET.Element],
+ ) -> tuple[dict[str, HistogramDict], ExtractionErrors]:
+   """Computes the histogram names and descriptions from the XML representation.
  
