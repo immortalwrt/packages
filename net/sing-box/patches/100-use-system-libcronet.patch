@@ -1,7 +1,7 @@
 --- a/protocol/naive/outbound.go
 +++ b/protocol/naive/outbound.go
-@@ -9,7 +9,6 @@ import (
- 	"strings"
+@@ -11,7 +11,6 @@ import (
+ 	"sync"
  
  	"github.com/sagernet/cronet-go"
 -	_ "github.com/sagernet/cronet-go/all"
