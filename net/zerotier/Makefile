@@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=zerotier
 PKG_VERSION:=1.16.2
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/zerotier/ZeroTierOne/tar.gz/$(PKG_VERSION)?
@@ -84,6 +84,10 @@ ifeq ($(CONFIG_ZEROTIER_ENABLE_SELFTEST),y)
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/zerotier-selftest $(1)/usr/bin/
 endif
 	$(CP) ./files/* $(1)/
+	$(foreach chain,input forward srcnat, \
+		$(INSTALL_DIR) $(1)/usr/share/nftables.d/chain-pre/$(chain); \
+		$(LN) /var/run/zerotier-one/_fw4/$(chain).nft $(1)/usr/share/nftables.d/chain-pre/$(chain)/30-zerotier.nft; \
+	)
 endef
 
 $(eval $(call BuildPackage,zerotier))
