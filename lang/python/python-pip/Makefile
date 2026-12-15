@@ -8,11 +8,11 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=python-pip
-PKG_VERSION:=26.2.2
+PKG_VERSION:=26.3
 PKG_RELEASE:=1
 
 PYPI_NAME:=pip
-PKG_HASH:=3a8e5c800492787f33a4114ef54444546c340df428974ebba17e0fd47e11af2f
+PKG_HASH:=6c36ae7da8695be67e3cd9f7d87919667ced53f57ce2ede75d89b5912ed2bc4c
 
 PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=LICENSE.txt
@@ -24,6 +24,11 @@ PKG_BUILD_DEPENDS:=python-setuptools/host
 include ../pypi.mk
 include $(INCLUDE_DIR)/package.mk
 include ../python3-package.mk
+
+# pip runs these files as scripts by path, so keep them as sources
+PYTHON3_PKG_KEEP_SOURCES:= \
+	pip/__pip-runner__.py \
+	pip/_vendor/pyproject_hooks/_in_process/_in_process.py
 
 define Package/python3-pip
   SECTION:=lang

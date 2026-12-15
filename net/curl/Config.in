@@ -86,7 +86,7 @@ config LIBCURL_SSH2
 
 config LIBCURL_SMTP
 	bool "SMTP / SMTPS protocol"
-	default n
+	default y
 
 config LIBCURL_TELNET
 	bool "TELNET protocol"
@@ -154,11 +154,6 @@ config LIBCURL_LIBCURL_OPTION
 
 config LIBCURL_VERBOSE
 	bool "Enable verbose error strings"
-	default n
-
-config LIBCURL_NTLM
-	bool "Enable NTLM support"
-	depends on LIBCURL_CRYPTO_AUTH && !LIBCURL_NOSSL
 	default n
 
 config LIBCURL_HTTP_AUTH
