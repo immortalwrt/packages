@@ -8,17 +8,16 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=collectd
-PKG_VERSION:=5.12.0
-PKG_RELEASE:=56
+PKG_VERSION:=5.12.3
+PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.bz2
-PKG_SOURCE_URL:=https://collectd.org/files/ \
-	https://github.com/collectd/collectd/releases/download/collectd-$(PKG_VERSION)
-PKG_HASH:=5bae043042c19c31f77eb8464e56a01a5454e0b39fa07cf7ad0f1bfc9c3a09d6
+PKG_SOURCE_URL:=https://github.com/collectd/collectd/releases/download/collectd-$(PKG_VERSION)
+PKG_HASH:=1a5afdcbece746da4818aae4cb7c7b08d28daf8703b8b41e4b80be69b883d419
 
 PKG_FIXUP:=autoreconf
 PKG_REMOVE_FILES:=aclocal.m4 libltdl/aclocal.m4
-PKG_MAINTAINER:=Jo-Philipp Wich <jo@mein.io>, Hannu Nyman <hannu.nyman@iki.fi>
+PKG_MAINTAINER:=Hannu Nyman <hannu.nyman@iki.fi>
 PKG_CPE_ID:=cpe:/a:collectd:collectd
 PKG_LICENSE:=MIT GPL-2.0-or-later
 PKG_LICENSE_FILES:=COPYING
@@ -273,9 +272,7 @@ CONFIGURE_VARS+= \
 
 ifneq ($(CONFIG_PACKAGE_COLLECTD_ENCRYPTED_NETWORK),)
 CONFIGURE_ARGS+= \
-	--with-libgcrypt=$(STAGING_DIR)/usr
-CONFIGURE_VARS+= \
-	GCRYPT_LIBS="-lgcrypt"
+	--with-libgcrypt
 else
 CONFIGURE_ARGS+= \
 	--without-libgcrypt
@@ -386,10 +383,10 @@ define BuildPlugin
 			$(PKG_INSTALL_DIR)/usr/lib/collectd/$$$$$$$${m}.so \
 			$$(1)/usr/lib/collectd/ ; \
 	done
-	if [ -f ./files/usr/share/collectd/plugin/$(1).json ]; then \
+	if [ -f ./files/usr/share/collectd/plugin/$(subst -,_,$(1)).json ]; then \
 		$(INSTALL_DIR) $$(1)/usr/share/collectd/plugin ; \
-		$(INSTALL_DATA) ./files/usr/share/collectd/plugin/$(1).json \
-			$$(1)/usr/share/collectd/plugin/$(1).json ; \
+		$(INSTALL_DATA) ./files/usr/share/collectd/plugin/$(subst -,_,$(1)).json \
+			$$(1)/usr/share/collectd/plugin/$(subst -,_,$(1)).json ; \
 	fi
   endef
 
@@ -412,10 +409,10 @@ define BuildScriptLuaPlugin
 		${INSTALL_DATA} \
 			./files/lua-scripts/$$$$$$$${m}.lua $$(1)/usr/lib/collectd-mod-lua/ ; \
 	done
-	if [ -f ./files/usr/share/collectd/plugin/$(1).json ]; then \
+	if [ -f ./files/usr/share/collectd/plugin/$(subst -,_,$(1)).json ]; then \
 		$(INSTALL_DIR) $$(1)/usr/share/collectd/plugin ; \
-		$(INSTALL_DATA) ./files/usr/share/collectd/plugin/$(1).json \
-			$$(1)/usr/share/collectd/plugin/$(1).json ; \
+		$(INSTALL_DATA) ./files/usr/share/collectd/plugin/$(subst -,_,$(1)).json \
+			$$(1)/usr/share/collectd/plugin/$(subst -,_,$(1)).json ; \
 	fi
   endef
 
@@ -438,10 +435,10 @@ define BuildScriptPlugin
 		${INSTALL_BIN} \
 			./files/exec-scripts/$$$$$$$${m}.sh $$(1)/usr/libexec/collectd/ ; \
 	done
-	if [ -f ./files/usr/share/collectd/plugin/$(1).json ]; then \
+	if [ -f ./files/usr/share/collectd/plugin/$(subst -,_,$(1)).json ]; then \
 		$(INSTALL_DIR) $$(1)/usr/share/collectd/plugin ; \
-		$(INSTALL_DATA) ./files/usr/share/collectd/plugin/$(1).json \
-			$$(1)/usr/share/collectd/plugin/$(1).json ; \
+		$(INSTALL_DATA) ./files/usr/share/collectd/plugin/$(subst -,_,$(1)).json \
+			$$(1)/usr/share/collectd/plugin/$(subst -,_,$(1)).json ; \
 	fi
   endef
 
