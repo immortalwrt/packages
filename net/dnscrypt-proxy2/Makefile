@@ -8,12 +8,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=dnscrypt-proxy2
-PKG_VERSION:=2.1.21
-PKG_RELEASE:=1
+PKG_VERSION:=2.1.22
+PKG_RELEASE:=2
 
 PKG_SOURCE:=dnscrypt-proxy-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/DNSCrypt/dnscrypt-proxy/tar.gz/$(PKG_VERSION)?
-PKG_HASH:=8427c2d3c16a0509db89abaebe7a4390014c7e5919290d5dabef8130c5ff7019
+PKG_HASH:=3ac00a25fa45aeebd67bc9f748c33d650f66e2e1d4ab1b568c0e1e18dac7a75c
 PKG_BUILD_DIR:=$(BUILD_DIR)/dnscrypt-proxy-$(PKG_VERSION)
 
 PKG_MAINTAINER:=Josef Schlehofer <pepe.schlehofer@gmail.com>
@@ -24,13 +24,11 @@ PKG_BUILD_DEPENDS:=golang/host
 PKG_BUILD_PARALLEL:=1
 PKG_BUILD_FLAGS:=no-mips16
 
-GO_PKG:=github.com/DNSCrypt/dnscrypt-proxy
+GO_PKG:=github.com/dnscrypt/dnscrypt-proxy
 
 include $(INCLUDE_DIR)/package.mk
 include ../../lang/golang/golang-package.mk
 
-GO_MOD_ARGS:=
-GO_PKG_BUILD_VARS+= GO111MODULE=off
 GO_PKG_INSTALL_EXTRA:=dnscrypt-proxy/static/ revera/go/data\.bin
 
 define Package/dnscrypt-proxy2

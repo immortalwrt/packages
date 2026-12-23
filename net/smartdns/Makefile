@@ -6,7 +6,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=smartdns
 PKG_VERSION:=48.5
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/pymumu/smartdns/tar.gz/Release$(PKG_VERSION)?
@@ -23,10 +23,18 @@ PKG_BUILD_DEPENDS:=PACKAGE_smartdns-ui:node/host PACKAGE_smartdns-ui:rust-bindge
 PKG_BUILD_PARALLEL:=1
 
 RUST_PKG_FEATURES:=build-release
-RUST_PKG_LOCKED:=0
 
 include $(INCLUDE_DIR)/package.mk
-include ../../lang/rust/rust-package.mk
+include $(INCLUDE_DIR)/rust-values.mk
+
+RUST_PKG_BUILD_DEPENDS:=$(addprefix PACKAGE_smartdns-ui:,$(RUST_PKG_BUILD_DEPENDS))
+include $(INCLUDE_DIR)/rust-package.mk
+
+CARGO_PKG_ARGS:=
+CARGO_PKG_VARS+= \
+	WITH_ZLIB=0 \
+	TARGET_CFLAGS="$(filter-out -O%,$(TARGET_CFLAGS)) $(RUSTC_CFLAGS)" \
+	BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$(TOOLCHAIN_ROOT_DIR)"
 
 MAKE_PATH:=src
 MAKE_VARS+= VER=$(PKG_VERSION) WITH_ZLIB=0
@@ -54,7 +62,7 @@ endef
 define Package/smartdns-ui
   $(call Package/smartdns/Default)
   TITLE+= dashboard
-  DEPENDS:=+smartdns $(RUST_ARCH_DEPENDS) @!i386
+  DEPENDS:=+smartdns $(RUST_PKG_DEPENDS) @!i386
 endef
 
 define Package/smartdns-ui/description
@@ -95,25 +103,8 @@ define Build/Compile
 	$(call Build/Compile/Default)
 
 ifneq ($(CONFIG_PACKAGE_smartdns-ui),)
-	( \
-		pushd $(PKG_BUILD_DIR) ; \
-		pushd smartdns-webui ; \
-		npm install ; \
-		npm run build ; \
-		popd ; \
-		pushd plugin/smartdns-ui ; \
-		$(CARGO_PKG_CONFIG_VARS) \
-		MAKEFLAGS="$(PKG_JOBS)" \
-		WITH_ZLIB=0 \
-		TARGET_CFLAGS="$(filter-out -O%,$(TARGET_CFLAGS)) $(RUSTC_CFLAGS)" \
-		BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$(TOOLCHAIN_ROOT_DIR)" \
-		cargo build -v --profile $(CARGO_PKG_PROFILE) \
-		$(if $(strip $(RUST_PKG_FEATURES)),--features "$(strip $(RUST_PKG_FEATURES))") \
-		$(if $(filter --jobserver%,$(PKG_JOBS)),,-j1) \
-		$(CARGO_PKG_ARGS) ; \
-		popd ; \
-		popd ; \
-	)
+	cd $(PKG_BUILD_DIR)/smartdns-webui && npm install && npm run build
+	$(call Build/Compile/Cargo/Build,plugin/smartdns-ui)
 endif
 endef
 

@@ -6,7 +6,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=tuic-client
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/EAimTY/tuic/tar.gz/tuic-client-$(PKG_VERSION)?
@@ -17,11 +17,10 @@ PKG_MAINTAINER:=Tianling Shen <cnsztl@immortalwrt.org>
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE
 
-PKG_BUILD_DEPENDS:=rust/host
 PKG_BUILD_PARALLEL:=1
 
 include $(INCLUDE_DIR)/package.mk
-include ../../lang/rust/rust-package.mk
+include $(INCLUDE_DIR)/rust-package.mk
 
 TAR_OPTIONS+= --strip-components 1
 TAR_CMD=$(HOST_TAR) -C $(1)/.. $(TAR_OPTIONS)
@@ -32,8 +31,10 @@ define Package/tuic-client
   SUBMENU:=Web Servers/Proxies
   TITLE:=Delicately-TUICed 0-RTT proxy protocol (client)
   URL:=https://github.com/EAimTY/tuic
-  DEPENDS:=@(aarch64||arm||x86_64)
+  DEPENDS:=$(RUST_PKG_DEPENDS) @(aarch64||arm||x86_64)
 endef
+
+CARGO_PKG_ARGS:=
 
 $(eval $(call RustBinPackage,tuic-client))
 $(eval $(call BuildPackage,tuic-client))
