@@ -5,12 +5,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=sing-box
-PKG_VERSION:=1.14.9
+PKG_VERSION:=1.14.10
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/SagerNet/sing-box/tar.gz/v$(PKG_VERSION)?
-PKG_HASH:=0ab5b568826632ee4e38354b269bf30d6737ac20639c48da03d4bc8c191beef3
+PKG_HASH:=c7c296e8fd4dea034a05faf1e6b745bf7fb3575558fdf8c76924e9113a8b7056
 
 PKG_LICENSE:=GPL-3.0-or-later
 PKG_LICENSE_FILES:=LICENSE
@@ -20,7 +20,6 @@ PKG_CPE_ID:=cpe:/a:sagernet:sing-box
 PKG_CONFIG_DEPENDS:= \
 	CONFIG_SING_BOX_BUILD_NAIVE_OUTBOUND \
 	CONFIG_SING_BOX_TINY_BUILD_ACME \
-	CONFIG_SING_BOX_TINY_BUILD_CCM \
 	CONFIG_SING_BOX_TINY_BUILD_CLASH_API \
 	CONFIG_SING_BOX_TINY_BUILD_CLOUDFLARED \
 	CONFIG_SING_BOX_TINY_BUILD_DHCP \
@@ -28,7 +27,6 @@ PKG_CONFIG_DEPENDS:= \
 	CONFIG_SING_BOX_TINY_BUILD_GRPC \
 	CONFIG_SING_BOX_TINY_BUILD_GVISOR \
 	CONFIG_SING_BOX_TINY_BUILD_NAIVE_OUTBOUND \
-	CONFIG_SING_BOX_TINY_BUILD_OCM \
 	CONFIG_SING_BOX_TINY_BUILD_OPENCONNECT \
 	CONFIG_SING_BOX_TINY_BUILD_OPENVPN \
 	CONFIG_SING_BOX_TINY_BUILD_QUIC \
@@ -100,9 +98,6 @@ define Package/sing-box-tiny/config
   config SING_BOX_TINY_BUILD_ACME
   bool "Build with ACME TLS certificate issuer support"
 
-  config SING_BOX_TINY_BUILD_CCM
-  bool "Build with Claude Code Multiplexer service support"
-
   config SING_BOX_TINY_BUILD_CLASH_API
   bool "Build with Clash API support"
   default y
@@ -129,9 +124,6 @@ define Package/sing-box-tiny/config
   config SING_BOX_TINY_BUILD_NAIVE_OUTBOUND
   bool "Build with NaiveProxy outbound support"
   depends on !(arc||armeb||loongarch64||mips||mips64||powerpc||TARGET_gemini)
-
-  config SING_BOX_TINY_BUILD_OCM
-  bool "Build with OpenAI Codex Multiplexer service support"
 
   config SING_BOX_TINY_BUILD_OPENCONNECT
   bool "Build with OpenConnect support"
@@ -167,6 +159,7 @@ endef
 ifeq ($(BUILD_VARIANT),full)
   GO_PKG_TAGS:=$(subst $(space),$(comma),$(strip \
 	badlinkname \
+	http2legacy \
 	tfogo_checklinkname0 \
 	with_acme \
 	with_clash_api \
@@ -185,9 +178,9 @@ ifeq ($(BUILD_VARIANT),full)
 else
   GO_PKG_TAGS:=$(subst $(space),$(comma),$(strip \
 	badlinkname \
+	http2legacy \
 	tfogo_checklinkname0 \
 	$(if $(CONFIG_SING_BOX_TINY_BUILD_ACME),with_acme) \
-	$(if $(CONFIG_SING_BOX_TINY_BUILD_CCM),with_ccm) \
 	$(if $(CONFIG_SING_BOX_TINY_BUILD_CLASH_API),with_clash_api) \
 	$(if $(CONFIG_SING_BOX_TINY_BUILD_CLOUDFLARED),with_cloudflared) \
 	$(if $(CONFIG_SING_BOX_TINY_BUILD_DHCP),with_dhcp) \
@@ -195,7 +188,6 @@ else
 	$(if $(CONFIG_SING_BOX_TINY_BUILD_GRPC),with_grpc) \
 	$(if $(CONFIG_SING_BOX_TINY_BUILD_GVISOR),with_gvisor) \
 	$(if $(CONFIG_SING_BOX_TINY_BUILD_NAIVE_OUTBOUND),with_naive_outbound) \
-	$(if $(CONFIG_SING_BOX_TINY_BUILD_OCM),with_ocm) \
 	$(if $(CONFIG_SING_BOX_TINY_BUILD_OPENCONNECT),with_openconnect) \
 	$(if $(CONFIG_SING_BOX_TINY_BUILD_OPENVPN),with_openvpn) \
 	$(if $(CONFIG_SING_BOX_TINY_BUILD_QUIC),with_quic) \
