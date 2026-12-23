@@ -13,6 +13,11 @@ WORK_DIR=/tmp/librespeed-test
 STATE_DIR=/tmp/librespeed
 CRONTAB=/etc/crontabs/root
 
+refresh_pid=""
+# What the runs of this test write in the state directory. The live files
+# are put back at the end.
+KEPT="state.json result.json servers.json servers.json.src server-choice"
+
 fail() { echo "FAIL: $1"; exit 1; }
 
 # expect RC ERE WHAT CMD...: CMD exits RC and prints a line matching ERE.
@@ -56,22 +61,46 @@ test_install() {
 # Names outside UCI's alphabet and extra arguments are refused.
 test_args() {
 	echo "== test_args"
-	expect 2 '^Usage: librespeed-run \[INTERFACE\]$' "librespeed-run accepted 'a;b'" $RUN 'a;b'
-	expect 2 '^Usage: librespeed-run \[INTERFACE\]$' "librespeed-run accepted 'a-b'" $RUN a-b
-	expect 2 '^Usage: librespeed-run \[INTERFACE\]$' "librespeed-run accepted two arguments" $RUN a b
+	expect 2 '^Usage: librespeed-run \[--start\] \[INTERFACE\]$' "librespeed-run accepted 'a;b'" $RUN 'a;b'
+	expect 2 '^Usage: librespeed-run \[--start\] \[INTERFACE\]$' "librespeed-run accepted 'a-b'" $RUN a-b
+	expect 2 '^Usage: librespeed-run \[--start\] \[INTERFACE\]$' "librespeed-run accepted two arguments" $RUN a b
 	expect 2 '^Usage: librespeed-run --links$' "--links accepted an argument" $RUN --links x
+	expect 2 '^Usage: librespeed-run \[--start\] \[INTERFACE\]$' "--start accepted 'a-b'" $RUN --start a-b
+	expect 2 '^Usage: librespeed-run \[--start\] \[INTERFACE\]$' "--child accepted 'a-b'" $RUN --child a-b
 }
 
-# Stubs, first in PATH: ubus prints $WORK_DIR/dump as netifd's dump,
-# start-stop-daemon records launches, and grep marks that the runner's client
-# probe asked the client, holding it while $WORK_DIR/hold exists. The client
-# of a run fails against a closed port.
+# Stubs, first in PATH: ubus prints $WORK_DIR/dump as netifd's dump, once
+# $WORK_DIR/grab is gone with the lock taken, if free, for another run while
+# $WORK_DIR/hold exists. The setsid stub records launches and runs the real
+# one, and the grep stub marks that the runner's client probe asked the
+# client, holding it while $WORK_DIR/hold exists. The client of a run fails
+# against a closed port.
 setup() {
 	mkdir -p "$WORK_DIR/bin" "$WORK_DIR/uci" "$STATE_DIR/failed"
-	cp "$STATE_DIR/state.json" "$WORK_DIR/" 2>/dev/null
-	printf '#!/bin/sh\ncat %s/dump\n' "$WORK_DIR" > "$WORK_DIR/bin/ubus"
-	printf '#!/bin/sh\necho "$*" >> %s/launched\n' "$WORK_DIR" \
-		> "$WORK_DIR/bin/start-stop-daemon"
+	mkdir -p "$WORK_DIR/kept"
+	for kept in $KEPT; do
+		cp "$STATE_DIR/$kept" "$WORK_DIR/kept/" 2>/dev/null
+	done
+	cat > "$WORK_DIR/bin/ubus" <<-EOF
+	#!/bin/sh
+	if [ -e $WORK_DIR/grab ]; then
+		rm -f $WORK_DIR/grab
+		(exec 8>/var/lock/librespeed.lock; flock -n 8 || exit; touch $WORK_DIR/grabbed
+			while [ -e $WORK_DIR/hold ]; do sleep 1; done) </dev/null >/dev/null 2>&1 &
+		wait_grab=0
+		while [ ! -e $WORK_DIR/grabbed ] && [ \$wait_grab -lt 5 ]; do
+			sleep 1
+			wait_grab=\$((wait_grab + 1))
+		done
+	fi
+	cat $WORK_DIR/dump
+	EOF
+	cat > "$WORK_DIR/bin/setsid" <<-EOF
+	#!/bin/sh
+	echo "\$*" >> $WORK_DIR/launched
+	[ ! -e $WORK_DIR/nochild ] || exit 1
+	exec "\$(PATH=\${PATH#*:} command -v setsid)" "\$@"
+	EOF
 	# BusyBox sleep takes whole seconds only.
 	cat > "$WORK_DIR/bin/grep" <<-EOF
 	#!/bin/sh
@@ -83,7 +112,7 @@ setup() {
 	esac
 	PATH=\${PATH#*:} exec grep "\$@"
 	EOF
-	chmod +x "$WORK_DIR/bin/ubus" "$WORK_DIR/bin/start-stop-daemon" "$WORK_DIR/bin/grep"
+	chmod +x "$WORK_DIR/bin/ubus" "$WORK_DIR/bin/setsid" "$WORK_DIR/bin/grep"
 	: > "$WORK_DIR/uci/network"
 	cat > "$WORK_DIR/uci/librespeed" <<-'EOF'
 	config librespeed 'main'
@@ -110,12 +139,32 @@ plant_failure() { # NAME TEXT
 cleanup() {
 	local name
 
+	# A run a failed test left held would write state.json after it is
+	# restored below.
+	if [ -e "$WORK_DIR/hold" ]; then
+		rm -f "$WORK_DIR/hold"
+		call stop > /dev/null
+		wait_unlocked
+	fi
+	# The runs of test_refresh are copies that stop does not find. One ends
+	# when signalled, and the refresh once its fetch stub is let go and the
+	# lock the test may hold is free.
+	exec 7>&-
+	rm -f "$WORK_DIR/fetch"
+	if [ -n "$refresh_pid" ]; then
+		kill "$refresh_pid" 2>/dev/null
+		wait "$refresh_pid" 2>/dev/null
+	fi
+	# A refresh ignores the signals a run ignores once it has its result.
+	settled 0 || kill -9 $(pgrep -f "$WORK_DIR/run") 2>/dev/null
 	uci revert librespeed
 	resync
 	sort -u "$WORK_DIR/planted" 2>/dev/null | while read -r name; do
 		rm -f "$STATE_DIR/failed/$name"
 	done
-	mv "$WORK_DIR/state.json" "$STATE_DIR/" 2>/dev/null || rm -f "$STATE_DIR/state.json"
+	for kept in $KEPT; do
+		mv "$WORK_DIR/kept/$kept" "$STATE_DIR/" 2>/dev/null || rm -f "$STATE_DIR/$kept"
+	done
 	rm -rf "$WORK_DIR"
 }
 
@@ -263,23 +312,63 @@ call() {
 		printf("%s %J\n", getenv("M"), m[getenv("M")].call({ args: {} }));'
 }
 
-# ubus start refuses at once what a run would refuse, and launches nothing
-# then; links answers an error for a silent netifd, not an empty map. A down
+# wait_unlocked: until no run holds the lock, at most 10 s.
+wait_unlocked() {
+	local waited=0
+
+	until flock -n /var/lock/librespeed.lock true; do
+		[ "$waited" -lt 10 ] || return 1
+		sleep 1
+		waited=$((waited + 1))
+	done
+}
+
+# ubus start refuses at once what a run would refuse and launches nothing then.
+# links answers an error for a silent netifd, not an empty map. A down
 # interface whose link is up starts. Start without an interface runs the
-# default, which the plugin takes from the live config (wan when unset).
+# default, which the plugin takes from the live config (wan when unset), and
+# the run from the private one, a planted name here. A started run, held in
+# its client probe, has the lock and is in state.json when start answers, a
+# second start is refused and stop records it as stopped. A start past the
+# checks while another run holds the lock is refused, and a run that dies
+# before it is ready is reported.
 test_start() {
-	local main
+	local main pid
 
 	echo "== test_start"
 	main=$(uci -q get librespeed.main.interface)
 	[ -n "$main" ] || main=wan
-	fixture "$main:up:dhcp:eth9:eth9:def4"
+	planted lsstart
+	sed -i "s/option interface 'lsdown'/option interface 'lsstart'/" "$WORK_DIR/uci/librespeed"
+	fixture "$main:up:dhcp:eth9:eth9:def4" lsstart:up:dhcp:eth9:eth9
+	touch "$WORK_DIR/hold"
 	expect 0 '"started"' "start did not launch a link netifd lists" call start
-	[ -s "$WORK_DIR/launched" ] || fail "start launched nothing"
+	grep -q -- '--child' "$WORK_DIR/launched" || fail "start did not launch its run"
+	pid=$(jsonfilter -i "$STATE_DIR/state.json" -e @.pid)
+	[ "$(jsonfilter -i "$STATE_DIR/state.json" -e @.running)" = true ] && [ -n "$pid" ] ||
+		fail "start replied before state.json named the run"
+	expect 0 '"already running"' "a start during a run was not refused" call start
+	expect 0 '"stopped"' "stop did not answer" call stop
+	rm -f "$WORK_DIR/hold"
+	wait_unlocked || fail "a stopped run kept the lock"
+	[ "$(jsonfilter -i "$STATE_DIR/state.json" -e @.last_error)" = stopped ] ||
+		fail "a started run, stopped, is not recorded as stopped"
 	rm -f "$WORK_DIR/launched"
+	touch "$WORK_DIR/hold" "$WORK_DIR/grab"
+	expect 0 '"already running"' "a start past the check above was not refused" call start
+	[ -e "$WORK_DIR/grabbed" ] || fail "the lock was not taken during start"
+	[ "$(jsonfilter -i "$STATE_DIR/state.json" -e @.running)" != true ] ||
+		fail "a start refused for the lock left a run"
+	rm -f "$WORK_DIR/hold"
+	wait_unlocked || fail "the lock taken during start was kept"
+	touch "$WORK_DIR/nochild"
+	expect 0 '"the measurement did not start"' "a run that died before it was ready" call start
+	rm -f "$WORK_DIR/nochild" "$WORK_DIR/launched"
+	wait_unlocked || fail "a run that never started kept the lock"
 	fixture "$main:down:dhcp::eth9" "ls${main}6:up:dhcpv6:eth9:eth9"
 	expect 0 '"started"' "start did not launch a down interface whose link is up" call start
 	[ -s "$WORK_DIR/launched" ] || fail "start launched nothing for a link that is up"
+	wait_unlocked || fail "a run kept the lock"
 	rm -f "$WORK_DIR/launched"
 	fixture "ls$main:up:dhcp:eth9:eth9:def4"
 	expect 0 '"interface disabled or not configured"' \
@@ -290,10 +379,12 @@ test_start() {
 	expect 0 '"netifd did not answer"' "start did not refuse while netifd gave no dump" call start
 	[ ! -e "$WORK_DIR/launched" ] || fail "start launched a refused run"
 	expect 0 '"error"' "links read a silent netifd as no links" call links
+	sed -i "s/option interface 'lsstart'/option interface 'lsdown'/" "$WORK_DIR/uci/librespeed"
 }
 
 # A stop is no failure: it records "stopped" and leaves the interface's
-# earlier failure as it was. The run is held in its client probe and stopped.
+# earlier failure as it was. A run started from a shell, as cron starts one,
+# is stopped through ubus while held in its client probe.
 test_stop() {
 	local run_pid waited=0
 
@@ -308,7 +399,7 @@ test_stop() {
 		sleep 1
 		waited=$((waited + 1))
 	done
-	kill -TERM "$run_pid"
+	expect 0 '"stopped"' "stop did not answer" call stop
 	rm -f "$WORK_DIR/hold"
 	wait "$run_pid"
 	[ $? = 1 ] && [ "$(jsonfilter -i "$STATE_DIR/state.json" -e @.last_error)" = stopped ] &&
@@ -333,11 +424,152 @@ test_lock() {
 	planted lsbusy
 	expect 3 '^already running$' "a run that never got the lock" \
 		env PATH="$WORK_DIR/bin:$PATH" UCI_CONFIG_DIR="$WORK_DIR/uci" $RUN lsbusy
+	# --start refuses at once and leaves state.json alone, as does its run.
+	expect 3 '^already running$' "--start while the lock is taken" \
+		env PATH="$WORK_DIR/bin:$PATH" UCI_CONFIG_DIR="$WORK_DIR/uci" $RUN --start lsbusy
+	expect 3 '^busy$' "--child while the lock is taken" \
+		env PATH="$WORK_DIR/bin:$PATH" UCI_CONFIG_DIR="$WORK_DIR/uci" $RUN --child lsbusy
+	rm -f "$WORK_DIR/launched"
 	exec 8>&-
 	rm "$WORK_DIR/bin/sleep"
 	grep -E '^[0-9]+ skipped: ' "$STATE_DIR/failed/lsbusy" || fail "a skipped run left no failure"
 	[ "$(cat "$STATE_DIR/state.json" 2>/dev/null)" = "$state_before" ] ||
 		fail "a skipped run wrote state.json"
+}
+
+# settled N: until at most N processes of the runner's copy are left, 10 s.
+settled() {
+	local waited=0
+
+	while [ "$(pgrep -f "$WORK_DIR/run" | wc -l)" -gt "$1" ]; do
+		[ "$waited" -lt 10 ] || return 1
+		sleep 1
+		waited=$((waited + 1))
+	done
+}
+
+# cache: the server cache as "LIST SOURCE CHOICE", the choice without its time.
+cache() {
+	local choice
+
+	read -r choice < "$STATE_DIR/server-choice" 2>/dev/null
+	echo "$(cat "$STATE_DIR/servers.json" 2>/dev/null) $(cat "$STATE_DIR/servers.json.src" 2>/dev/null) ${choice#* }"
+}
+
+# refresh_run: a run of the runner's copy with the stubs of test_refresh.
+refresh_run() {
+	PATH="$WORK_DIR/bin:$PATH" UCI_CONFIG_DIR="$WORK_DIR/uci-done" sh "$WORK_DIR/run" lsdone
+}
+
+# refresh_started: a run in the background, until its fetch stub was called
+# and the run itself has ended.
+refresh_started() {
+	local waited=0
+
+	rm -f "$WORK_DIR/fetching"
+	touch "$WORK_DIR/fetch"
+	# Not through refresh_run: its pid would be that of a shell around it.
+	PATH="$WORK_DIR/bin:$PATH" UCI_CONFIG_DIR="$WORK_DIR/uci-done" sh "$WORK_DIR/run" lsdone &
+	refresh_pid=$!
+	while [ ! -e "$WORK_DIR/fetching" ] && [ "$waited" -lt 10 ]; do
+		sleep 1
+		waited=$((waited + 1))
+	done
+	[ -e "$WORK_DIR/fetching" ] ||
+		fail "a run with a result did not fetch the server list: $(cat "$STATE_DIR/state.json" 2>/dev/null)"
+	settled 1 && ! kill -0 "$refresh_pid" 2>/dev/null ||
+		fail "the run did not end before its server list was fetched"
+	wait "$refresh_pid" || fail "a run with a result failed"
+	refresh_pid=""
+}
+
+# The server list is fetched after the run has ended: the lock is free,
+# status says not running, and a second run is not refused and leaves the
+# refresh to the first. A fetch that fails leaves the list as it was and only
+# notes the server used. One that succeeds puts the list, its source and the
+# choice in place under the measurement lock, so not while a run holds it,
+# and the next run uses them.
+# The runs are a copy of the runner whose client is a stub that reports at
+# once, with the history off. The fetch stub notes each call, holds the first
+# one while $WORK_DIR/fetch exists and then fails, or writes a list when
+# $WORK_DIR/fetched exists.
+test_refresh() {
+	local old='[{"id":99,"name":"lsold"},{"id":5,"name":"lsdone"}]' new='[{"id":7,"name":"lsdone"}]' waited=0
+
+	echo "== test_refresh"
+	fixture lsdone:up:dhcp:eth9:eth9
+	mkdir -p "$WORK_DIR/uci-done"
+	: > "$WORK_DIR/uci-done/network"
+	cat > "$WORK_DIR/uci-done/librespeed" <<-'EOF'
+	config librespeed 'main'
+		option server_list 'http://127.0.0.1:1/'
+
+	config librespeed 'history'
+		option enabled '0'
+	EOF
+	cat > "$WORK_DIR/bin/librespeed-cli" <<-EOF
+	#!/bin/sh
+	case "\$*" in *--help*) exit 0 ;; esac
+	echo "\$*" > $WORK_DIR/client
+	echo '[{"timestamp":"2026-01-01T00:00:00Z","server":{"name":"lsdone","url":"http://127.0.0.1:1/"},"client":{"ip":"192.0.2.1"},"ping":1,"jitter":1,"download":1,"upload":1,"bytes_sent":1,"bytes_received":1,"share":""}]'
+	EOF
+	cat > "$WORK_DIR/bin/uclient-fetch" <<-EOF
+	#!/bin/sh
+	echo "\$*" >> $WORK_DIR/fetching
+	[ "\$(wc -l < $WORK_DIR/fetching)" = 1 ] || exit 1
+	while [ -e $WORK_DIR/fetch ]; do sleep 1; done
+	[ -e $WORK_DIR/fetched ] || exit 1
+	while [ "\$1" != -O ]; do shift; done
+	echo '$new' > "\$2"
+	EOF
+	chmod +x "$WORK_DIR/bin/librespeed-cli" "$WORK_DIR/bin/uclient-fetch"
+	sed "s#^CLI=.*#CLI=$WORK_DIR/bin/librespeed-cli#" "$RUN" > "$WORK_DIR/run"
+	[ "$(sed -n 's/^CLI=//p' "$WORK_DIR/run")" = "$WORK_DIR/bin/librespeed-cli" ] ||
+		fail "the runner does not name its client in a CLI= line"
+	# A cache of another list, which a run does not use and refreshes.
+	echo "$old" > "$STATE_DIR/servers.json"
+	echo http://127.0.0.1:2/ > "$STATE_DIR/servers.json.src"
+	echo "$(date +%s) 99" > "$STATE_DIR/server-choice"
+
+	refresh_started
+	flock -n /var/lock/librespeed.lock true ||
+		fail "the lock is held while the server list is fetched"
+	[ "$(status | jsonfilter -e @.running)" = false ] ||
+		fail "status says running while the server list is fetched"
+	refresh_run || fail "a run was refused or failed while the server list is fetched"
+	settled 1 || fail "the second run's refresh did not end"
+	[ "$(wc -l < "$WORK_DIR/fetching")" = 1 ] ||
+		fail "two runs fetched the server list at the same time"
+	rm -f "$WORK_DIR/fetch"
+	settled 0 || fail "the refresh did not end"
+	[ "$(cache)" = "$old http://127.0.0.1:2/ 5" ] ||
+		fail "a fetch that failed did not keep the list and note the server used: $(cache)"
+	[ "$(jsonfilter -i "$STATE_DIR/result.json" -e @.interface)" = lsdone ] ||
+		fail "a run with a result did not record it"
+
+	touch "$WORK_DIR/fetched"
+	refresh_started
+	exec 7>/var/lock/librespeed.lock
+	flock -n 7 || fail "the lock is held while the server list is fetched"
+	rm -f "$WORK_DIR/fetch"
+	while pgrep -f "$WORK_DIR/bin/uclient-fetch" > /dev/null && [ "$waited" -lt 10 ]; do
+		sleep 1
+		waited=$((waited + 1))
+	done
+	sleep 2
+	[ "$(cache)" = "$old http://127.0.0.1:2/ 5" ] ||
+		fail "the cache changed while a run held the lock: $(cache)"
+	exec 7>&-
+	settled 0 || fail "the refresh did not end"
+	[ "$(cache)" = "$new http://127.0.0.1:1/ 7" ] ||
+		fail "a fetched list is not in the cache with its source and choice: $(cache)"
+
+	rm -f "$WORK_DIR/fetching"
+	refresh_run || fail "a run with a cache failed"
+	grep -- "--server 7 --local-json $STATE_DIR/servers.json" "$WORK_DIR/client" ||
+		fail "a run did not use the cache: $(cat "$WORK_DIR/client")"
+	settled 0 && [ ! -e "$WORK_DIR/fetching" ] || fail "a run with a fresh cache fetched the list"
+	rm -f "$WORK_DIR/bin/librespeed-cli" "$WORK_DIR/bin/uclient-fetch"
 }
 
 # row INTERFACE ENABLED INTERVAL [DAYS [HOURS]]: a schedule row.
@@ -484,6 +716,52 @@ test_history() {
 		fail "an aggregate archived before was split or archived again"
 }
 
+# history_reply ARGS: the plugin's history for the JSON ARGS, as
+# "COUNT NEWEST whole|truncated".
+history_reply() {
+	P=$PLUGIN A="$1" ucode -e 'const r = loadfile(getenv("P"))().librespeed.history.call({ args: json(getenv("A")) });
+		const n = length(r.entries);
+		printf("%d %d %s\n", n, n ? r.entries[n - 1].epoch : 0, r.truncated ? "truncated" : "whole");'
+}
+
+# A history too big for one ubus message is answered with its newest entries
+# and marked as cut. A limit that fits, and the older part asked for with
+# "to", are answered whole.
+test_history_cap() {
+	local now got
+
+	echo "== test_history_cap"
+	uci set librespeed.history.path="$WORK_DIR/raw.jsonl"
+	uci -q delete librespeed.history.archive_path
+	now=$(date +%s)
+	awk -v now="$now" 'BEGIN {
+		for (i = 5999; i >= 0; i--)
+			printf "{\"epoch\":%d,\"interface\":\"wan\",\"server\":{\"id\":1,\"name\":\"A server with a name of some length\",\"url\":\"https://server.example.org/backend/\"},\"download_mbps\":512.34,\"upload_mbps\":48.12,\"ping_ms\":3.21,\"jitter_ms\":0.45}\n", now - i * 900
+	}' > "$WORK_DIR/raw.jsonl"
+	# An entry weighs 276 bytes in the message, and 3739 of them fit.
+	got=$(history_reply '{}')
+	[ "$got" = "3739 $now truncated" ] || fail "a history too big for one reply: $got"
+	[ "$(history_reply '{"limit":100}')" = "100 $now whole" ] ||
+		fail "a limit within a history too big for one reply"
+	[ "$(history_reply "{\"to\":$((now - 5000 * 900))}")" = "1000 $((now - 5000 * 900)) whole" ] ||
+		fail "the older part of a history too big for one reply"
+	# The part that was cut off starts right before the oldest entry kept.
+	[ "$(history_reply "{\"to\":$((now - 3739 * 900))}")" = "2261 $((now - 3739 * 900)) whole" ] ||
+		fail "the part of a history that was cut off"
+
+	# An entry that could not be sent even alone is left out and reported.
+	awk -v now="$now" 'BEGIN {
+		big = sprintf("%1100000s", "")
+		printf "{\"epoch\":%d,\"interface\":\"wan\"}\n", now - 1800
+		printf "{\"epoch\":%d,\"interface\":\"wan\",\"server\":{\"name\":\"%s\"}}\n", now - 900, big
+		printf "{\"epoch\":%d,\"interface\":\"wan\"}\n", now
+	}' > "$WORK_DIR/raw.jsonl"
+	[ "$(history_reply '{}')" = "2 $now truncated" ] ||
+		fail "an entry too big for any reply: $(history_reply '{}')"
+	[ "$(history_reply '{"limit":1}')" = "1 $now whole" ] ||
+		fail "an entry too big for any reply, outside the limit asked for"
+}
+
 status() {
 	P=$PLUGIN ucode -e 'printf("%J\n", loadfile(getenv("P"))().librespeed.status.call({}));'
 }
@@ -525,7 +803,9 @@ test_runs
 test_start
 test_stop
 test_lock
+test_refresh
 test_cron
 test_history
+test_history_cap
 test_status
 echo "librespeed-common: installed files OK"

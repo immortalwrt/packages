@@ -3,17 +3,17 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=adguardhome
-PKG_VERSION:=1.0.1
-PKG_RELEASE:=2
+PKG_VERSION:=1.0.3
+PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/AdguardTeam/AdGuardHome/tar.gz/v$(PKG_VERSION)?
-PKG_HASH:=4ebc7855bef72880b2aeb0fd0334dc9453160315e2703d218a2f9734986013aa
+PKG_HASH:=2e93c47d6efb85d0be46bca4d7de4d42fcdaefba192d5d0ec462c07fb5b495bf
 PKG_BUILD_DIR:=$(BUILD_DIR)/AdGuardHome-$(PKG_VERSION)
 
 FRONTEND_DEST:=$(PKG_NAME)-frontend-$(PKG_VERSION).tar.gz
 FRONTEND_URL:=https://github.com/AdguardTeam/AdGuardHome/releases/download/v$(PKG_VERSION)/
-FRONTEND_HASH:=b17b684eb57289455c620164f8734b06546e01f52424c3709ee6cf9656edddc9
+FRONTEND_HASH:=97c9afe7dca1cfd406d232b753ccc79f418dd7bfa47a057deb99da173381e4c4
 
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE.txt
@@ -85,6 +85,19 @@ define Package/adguardhome/install
 
 	$(INSTALL_DIR) $(1)/etc/uci-defaults
 	$(INSTALL_BIN) ./files/adguardhome.defaults $(1)/etc/uci-defaults/adguardhome
+endef
+
+define Package/adguardhome/postinst
+#!/bin/sh
+
+[ -z "$${IPKG_INSTROOT}" ] || exit 0
+[ "$${PKG_UPGRADE}" = "1" ] || exit 0
+service adguardhome enabled || exit 0
+
+echo 'Restarting AdGuard Home...'
+service adguardhome restart
+
+exit 0
 endef
 
 $(eval $(call Download,adguardhome-frontend))

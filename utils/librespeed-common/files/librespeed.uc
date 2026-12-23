@@ -18,6 +18,46 @@ const FAILED = `${STATE_DIR}/failed`;
 const LOCK = '/var/lock/librespeed.lock';
 const RUN = '/usr/libexec/librespeed-run';
 
+// The most the entries of a reply may weigh in a ubus message. ubus carries
+// no message over 1 MiB: the caller then gets nothing, and on 25.12 rpcd is
+// dropped from the bus with every object it serves. The 16 KiB left over are
+// for what goes around the entries: the reply's own table, its `resolution`
+// and `truncated` and the headers ubus adds, under 100 bytes together.
+const REPLY_BUDGET = 1024 * 1024 - 16 * 1024;
+
+// What v weighs in a ubus message under a name of klen bytes: the attribute
+// header, the name padded to four bytes, the value, and padding again. The
+// values come from JSON, so they are of the types below. Any other counts
+// as its header alone, which is how rpcd sends one.
+function blob_size(v, klen) {
+	let n = 4 + ((3 + klen + 3) & ~3);
+
+	switch (type(v)) {
+	case 'string':
+		n += length(v) + 1;
+		break;
+	case 'int':
+		n += (v >= -2147483648 && v <= 2147483647) ? 4 : 8;
+		break;
+	case 'double':
+		n += 8;
+		break;
+	case 'bool':
+		n += 1;
+		break;
+	case 'object':
+		for (let k, x in v)
+			n += blob_size(x, length(k));
+		break;
+	case 'array':
+		for (let x in v)
+			n += blob_size(x, 0);
+		break;
+	}
+
+	return (n + 3) & ~3;
+}
+
 function read_json(path) {
 	const text = readfile(path);
 
@@ -34,21 +74,6 @@ function read_json(path) {
 	}
 
 	return value;
-}
-
-// The process group of a pid, read from /proc: the runner is spawned detached
-// (start-stop-daemon -b or setsid), so its group holds the whole measurement
-// tree and nothing else. Parsed after the comm field's closing parenthesis,
-// the one place a process can put spaces.
-function pgid_of(pid) {
-	const st = readfile(`/proc/${pid}/stat`);
-
-	if (!st)
-		return 0;
-
-	const f = split(trim(substr(st, rindex(st, ')') + 1)), ' ');
-
-	return int(f[2] ?? 0);
 }
 
 // Each interface's last failure, newest first, kept until its link succeeds.
@@ -251,12 +276,17 @@ const methods = {
 			if (name in (known.down ?? []))
 				return { error: 'interface is down' };
 
-			// Detached: the frontend polls status instead of waiting here.
+			// --start returns once the run holds the lock and status names
+			// it. A start already past the checks above is refused there.
 			const arg = (iface != '') ? ` ${iface}` : '';
+			const p = popen(`${RUN} --start${arg} 2>&1`, 'r');
+			const out = trim(p?.read('all') ?? '');
+			const rc = p?.close();
 
-			system(`start-stop-daemon -S -b -x ${RUN}${arg ? ' --' + arg : ''} >/dev/null 2>&1 || ( setsid ${RUN}${arg} >/dev/null 2>&1 & )`);
+			if (rc === 0)
+				return { started: true };
 
-			return { started: true };
+			return { error: (rc === 3) ? 'already running' : (out || 'not started') };
 		}
 	},
 
@@ -264,18 +294,14 @@ const methods = {
 		call: function() {
 			const st = read_json(STATE);
 
-			// Kill the whole process group, not just the wrapper shell:
-			// librespeed-cli and the sampler must die with it, or a "stopped"
-			// answer would leave the measurement running on inherited fds.
-			// busybox kill takes the negative pgid without `--`.
-			if (is_running() && st?.pid) {
-				const pg = pgid_of(int(st.pid));
+			// The run's trap ends librespeed-cli and the sampler with it.
+			// Only a librespeed-run is signalled, not whatever holds the pid
+			// of a stale record.
+			const pid = int(st?.pid ?? 0);
+			const cmd = (pid > 1) ? (readfile(`/proc/${pid}/cmdline`) ?? '') : '';
 
-				if (pg > 0)
-					system(`kill -TERM -${pg} 2>/dev/null`);
-				else
-					system(`kill -TERM ${int(st.pid)} 2>/dev/null`);
-			}
+			if (is_running() && index(cmd, 'librespeed-run') >= 0)
+				system(`kill -TERM ${pid} 2>/dev/null`);
 
 			return { stopped: true };
 		}
@@ -333,6 +359,10 @@ const methods = {
 	// today is absent there). The two never mix in one response --
 	// `resolution` names the source, and a consumer comparing two windows
 	// must compare like with like.
+	// A range too big for one ubus message is cut to its newest entries, and
+	// `truncated` says so. The older part can be asked for with `to`. It is
+	// set only when entries that were asked for are missing: a `limit` that
+	// the reply satisfies is the caller's own cut and sets nothing.
 	history: {
 		args: { from: 0, to: 0, limit: 0 },
 		call: function(request) {
@@ -362,6 +392,8 @@ const methods = {
 			}
 
 			const entries = [];
+			const sizes = [];
+			let size = 0, first = 0, skipped = -1;
 			const f = open(path, 'r');
 
 			if (f) {
@@ -380,17 +412,55 @@ const methods = {
 					if (to > 0 && int(e?.epoch ?? 0) > to)
 						continue;
 
+					const n = blob_size(e, 0);
+
+					// An entry that no reply could carry even alone is left
+					// out. Where it would have stood is kept, to tell later
+					// whether it was among the entries asked for.
+					if (n > REPLY_BUDGET) {
+						skipped = length(entries);
+						continue;
+					}
+
 					push(entries, e);
+					push(sizes, n);
+					size += n;
+
+					// The oldest go first, and are let go at once: a year of
+					// raw history need not stay in memory to be cut. Entries
+					// of one epoch go together, as the archive has one a day
+					// for each interface, so that `to` can ask for the rest.
+					while (size > REPLY_BUDGET) {
+						const cut = entries[first]?.epoch;
+
+						size -= sizes[first];
+						entries[first++] = null;
+
+						while (cut != null && first < length(entries) &&
+						       entries[first]?.epoch == cut) {
+							size -= sizes[first];
+							entries[first++] = null;
+						}
+					}
 				}
 
 				f.close();
 			}
 
-			// Newest N, still oldest first.
-			const kept = (limit > 0 && length(entries) > limit)
-				? slice(entries, -limit) : entries;
+			const fit = first > 0 ? slice(entries, first) : entries;
 
-			return { resolution: resolution, entries: kept };
+			// Newest N, still oldest first.
+			const kept = (limit > 0 && length(fit) > limit)
+				? slice(fit, -limit) : fit;
+			const reply = { resolution: resolution, entries: kept };
+
+			// Only when entries that were asked for are missing: older
+			// ones that did not fit, or one left out among the newest N.
+			if ((first > 0 && (limit <= 0 || limit > length(fit))) ||
+			    (skipped >= 0 && (limit <= 0 || limit > length(entries) - skipped)))
+				reply.truncated = true;
+
+			return reply;
 		}
 	},
 
