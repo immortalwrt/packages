@@ -2,14 +2,14 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ikev2-manager-core
-PKG_VERSION:=4.0.0
-PKG_RELEASE:=2
+PKG_VERSION:=4.0.2
+PKG_RELEASE:=7
 
-PKG_SOURCE:=openwrt-ipsec-vpn-manager-$(PKG_VERSION)-r1.tar.gz
+PKG_SOURCE:=openwrt-ipsec-vpn-manager-4.0.2-r7.tar.gz
 PKG_SOURCE_URL:=https://github.com/lisiimage/openwrt-ipsec-vpn-manager/archive/
-PKG_SOURCE_URL_FILE:=v$(PKG_VERSION)-r1.tar.gz
-PKG_HASH:=23d48c81a88fa849920637a04a32f4b9e2eb0a59f27967a2156d29f05287e20f
-PKG_BUILD_DIR:=$(BUILD_DIR)/openwrt-ipsec-vpn-manager-$(PKG_VERSION)-r1
+PKG_SOURCE_URL_FILE:=v4.0.2-r7.tar.gz
+PKG_HASH:=0c217bd31900f028d27b5c560224690e6dd00dbef1cb1f9941bde98d7a2cbbdf
+PKG_BUILD_DIR:=$(BUILD_DIR)/openwrt-ipsec-vpn-manager-4.0.2-r7
 
 PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=LICENSE
